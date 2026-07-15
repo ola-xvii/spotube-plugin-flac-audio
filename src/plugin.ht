@@ -18,6 +18,7 @@ class FlacAudioSourcePlugin {
       HttpBaseOptions(
         baseUrl: "https://flacdownloader.com",
         followRedirects: true,
+        validateStatus: (status) => true,
         headers: {
           "Referer": "https://flacdownloader.com/",
           "Origin": "https://flacdownloader.com",
@@ -29,6 +30,7 @@ class FlacAudioSourcePlugin {
       HttpBaseOptions(
         baseUrl: "https://api.deezer.com",
         followRedirects: true,
+        validateStatus: (status) => true,
       )
     )
 
