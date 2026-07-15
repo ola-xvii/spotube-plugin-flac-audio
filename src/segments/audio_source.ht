@@ -63,7 +63,7 @@ class Converter {
         "id": d["url"] ?? "",
         "title": d["title"] ?? "",
         "artists": [d["artist"] ?? "Unknown"],
-        "duration": d["durationMs"] != null ? (d["durationMs"] * 1000) : 0,
+        "duration": d["durationMs"] != null ? (d["durationMs"] ~/ 1000) : 0,
         "thumbnail": d["cover"] ?? "",
         "externalUri": d["url"] ?? "",
         "isrc": d["isrc"] ?? "",
