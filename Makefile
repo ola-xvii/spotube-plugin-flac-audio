@@ -10,9 +10,7 @@ archive:
 	mkdir -p build/archive; \
 	cp plugin.json build/plugin.out assets/logo.png build/archive/; \
 	cd build/archive; \
-	zip -r plugin.zip ./; \
-	cd ../..; \
-	mv build/archive/plugin.zip build/plugin.smplug
+	python3 -m zipfile -c ../plugin.smplug plugin.json plugin.out logo.png
 
 clean:
 	rm -rf build/

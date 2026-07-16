@@ -1,11 +1,11 @@
 {
-  "version": "2.4.14",
-  "name": "Flac Downloader Audio",
-  "author": "aztecempire",
+  "version": "0.1.0",
+  "name": "Flac Audio (ola_xvii)",
+  "author": "ola_xvii",
   "description": "FLAC audio source plugin for Spotube using flacdownloader.com",
   "entryPoint": "FlacAudioSourcePlugin",
   "apis": ["localstorage"],
   "abilities": ["audio-source"],
-  "repository": "https://github.com/aztecempire/spotube-plugin-flac-audio",
+  "repository": "https://github.com/ola_xvii/spotube-plugin-flac-audio",
   "pluginApiVersion": "2.0.0"
 }
