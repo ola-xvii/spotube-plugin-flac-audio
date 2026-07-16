@@ -1,0 +1,28 @@
+// Self-check for the pure matching helpers. Run: hetu run test/matching_test.ht main
+import { stripAccents, normalizeTitle, titleMatches, artistMatches, firstArtistName } from "../src/segments/matching.ht"
+
+fun main() {
+  assert(stripAccents("Canción Última") == "Cancion Ultima")
+
+  assert(normalizeTitle("Song (Remastered 2011)") == "Song")
+  assert(normalizeTitle("Song [Live]") == "Song")
+  assert(normalizeTitle("Song - 2014 Remaster") == "Song")
+  assert(normalizeTitle("Song feat. Someone") == "Song")
+  assert(normalizeTitle("Song ft. Someone") == "Song")
+  assert(normalizeTitle(null) == "")
+
+  assert(titleMatches("Bohemian Rhapsody", "Bohemian Rhapsody (2011 Remaster)"))
+  assert(titleMatches("Círculos", "Circulos"))
+  assert(!titleMatches("Bohemian Rhapsody", "Another One Bites the Dust"))
+
+  assert(artistMatches("Beyoncé", "beyonce"))
+  assert(artistMatches("", "anyone"))         // unknown artist never blocks a match
+  assert(!artistMatches("Queen", "Beyonce"))
+
+  assert(firstArtistName([{ "name": "Queen" }.toJson()]) == "Queen")
+  assert(firstArtistName(["Queen"]) == "Queen")
+  assert(firstArtistName([]) == "")
+  assert(firstArtistName(null) == "")
+
+  print("matching_test: all assertions passed")
+}

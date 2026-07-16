@@ -1,0 +1,47 @@
+// Pure string helpers for matching Spotify track metadata against
+// Deezer/qobuz search results. No std imports — keep it that way so
+// test/matching_test.ht can run under the bare hetu CLI.
+
+fun stripAccents(s: String) -> String {
+  if (s == null || s.isEmpty) return s
+  for (var p in [
+    ["á", "a"], ["é", "e"], ["í", "i"], ["ó", "o"], ["ú", "u"], ["ü", "u"], ["ñ", "n"],
+    ["Á", "A"], ["É", "E"], ["Í", "I"], ["Ó", "O"], ["Ú", "U"], ["Ü", "U"], ["Ñ", "N"],
+  ]) {
+    s = s.replaceAll(p[0], p[1])
+  }
+  return s
+}
+
+fun normalizeTitle(title: String) -> String {
+  if (title == null) return ""
+  var t = stripAccents(title).trim()
+  // cut decorations: "(...)", "[...]", " - ...", feat credits, remaster tags
+  for (var marker in ["(", "[", " - ", " feat", " ft.", "remaster"]) {
+    var i = t.toLowerCase().indexOf(marker)
+    if (i > 0) t = t.substring(0, i).trim()
+  }
+  return t
+}
+
+fun titleMatches(search: String, result: String) -> bool {
+  var s = normalizeTitle(search).toLowerCase()
+  var r = normalizeTitle(result).toLowerCase()
+  return r.contains(s) || s.contains(r)
+}
+
+fun artistMatches(searchArtist: String, resultArtist: String) -> bool {
+  var s = stripAccents(searchArtist).toLowerCase().trim()
+  var r = stripAccents(resultArtist).toLowerCase().trim()
+  if (s.isEmpty || r.isEmpty) return true
+  return s.contains(r) || r.contains(s)
+}
+
+// Spotify sends artists as [{name: ...}], our own match objects as [string]
+fun firstArtistName(artists) -> String {
+  if (artists == null || artists.isEmpty) return ""
+  var a = artists[0]
+  return (a is Map) ? (a["name"] ?? "") : a.toString()
+}
+
+export { stripAccents, normalizeTitle, titleMatches, artistMatches, firstArtistName }

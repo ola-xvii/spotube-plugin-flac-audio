@@ -1,5 +1,10 @@
+.PHONY: compile test archive clean
+
 compile:
-	hetu compile src/plugin.ht build/plugin.out; cp build/plugin.out example/assets/bytecode/
+	hetu compile src/plugin.ht build/plugin.out
+
+test:
+	hetu run test/matching_test.ht main
 
 archive:
 	mkdir -p build/archive; \

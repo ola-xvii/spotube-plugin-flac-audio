@@ -1,15 +1,6 @@
-import "module:std" as std
-
-var HttpClient = std.HttpClient
-var RequestOptions = std.RequestOptions
-
 class CorePlugin {
-  var client: HttpClient
-
-  construct (this.client)
-
   fun checkUpdate(currentConfig: Map) -> Future {
-    return null
+    return null // local plugin, no release feed to check against
   }
 
   get support -> string {
@@ -19,15 +10,12 @@ class CorePlugin {
 Audio source plugin for Spotube that downloads from [flacdownloader.com](https://flacdownloader.com).
 
 ## Supported formats
-- FLAC (lossless)
-- MP3 (lossy, 320kbps)
+- FLAC up to 24-bit/192kHz (falls back 24/96 → 16/44.1)
+- MP3 320kbps
 
 ## Notes
-- The plugin uses flacdownloader.com's internal API
-- Download tokens are generated on each request
-
-## Source code
-https://github.com/tuusuario/spotube-plugin-flac-audio
+- Uses flacdownloader.com's internal qobuz API; Deezer supplies ISRC lookup
+- Download tokens are generated fresh per request
 "
   }
 
