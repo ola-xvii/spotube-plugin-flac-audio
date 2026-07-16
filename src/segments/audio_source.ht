@@ -3,6 +3,9 @@ import { titleMatches, artistMatches, firstArtistName } from "matching.ht"
 
 var HttpClient = std.HttpClient
 var RequestOptions = std.RequestOptions
+// looks unused, but hetu_std's HTTP binding resolves this identifier in the
+// calling module when constructing responses — deleting it breaks every request
+var HttpResponse = std.HttpResponse
 
 // qobuz format ids, best first: 27 = 24bit/192kHz FLAC, 7 = 24/96, 6 = 16/44.1, 5 = MP3 320
 final FORMAT_CHAIN = [27, 7, 6, 5]
