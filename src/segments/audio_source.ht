@@ -1,4 +1,5 @@
 import "module:std" as std
+import "module:spotube_plugin" as spotube
 import { titleMatches, artistMatches, firstArtistName } from "matching.ht"
 
 var HttpClient = std.HttpClient
@@ -6,29 +7,43 @@ var RequestOptions = std.RequestOptions
 // looks unused, but hetu_std's HTTP binding resolves this identifier in the
 // calling module when constructing responses — deleting it breaks every request
 var HttpResponse = std.HttpResponse
+var LocalStorage = spotube.LocalStorage
+var SpotubeForm = spotube.SpotubeForm
 
-// qobuz format ids, best first: 27 = 24bit/192kHz FLAC, 7 = 24/96, 6 = 16/44.1, 5 = MP3 320
-final FORMAT_CHAIN = [27, 7, 6, 5]
+// SpotubeForm.show's return shape isn't documented; accept either a list of
+// {id,value} rows or a map keyed by id, and null when the user cancels.
+fun formValue(result, id: String) -> String {
+  if (result == null) return null
+  if (result is Map) return result[id]
+  for (var f in result) {
+    if ((f is Map) && f["id"] == id) return f["value"]
+  }
+  return null
+}
 
-// flacdownloader's /api/qobuz/search rows -> spotube match objects
+// api.deezer.com/search rows -> spotube match objects. The Deezer track `link`
+// is what flacdownloader's /download pipeline resolves and converts to FLAC.
 fun toMatchObjects(results: List) -> List {
   if (results == null || results.isEmpty) return []
   return results.map((d) {
+    var album = d["album"]
+    var artist = d["artist"]
     return {
-      "id": d["url"] ?? "",
+      "id": d["link"] ?? "",
       "title": d["title"] ?? "",
-      "artists": [d["artist"] ?? "Unknown"],
-      "duration": d["durationMs"] != null ? (d["durationMs"] ~/ 1000) : 0, // API sends ms, spotube wants seconds
-      "thumbnail": d["cover"] ?? "",
-      "externalUri": d["url"] ?? "",
+      "artists": [(artist != null ? artist["name"] : null) ?? "Unknown"],
+      "duration": d["duration"] ?? 0, // Deezer already reports seconds
+      "thumbnail": album != null ? (album["cover_xl"] ?? album["cover_medium"] ?? "") : "",
+      "externalUri": d["link"] ?? "",
       "isrc": d["isrc"] ?? "",
-      "album": d["album"] ?? "",
+      "album": album != null ? (album["title"] ?? "") : "",
     }.toJson()
   }).toList()
 }
 
-fun buildStream(formatId: int, url: String) -> Map {
-  if (formatId == 5) {
+// format = "flac" (Deezer lossless, 16bit/44.1kHz) or "mp3" (320kbps)
+fun buildStream(format: String, url: String) -> Map {
+  if (format == "mp3") {
     return {
       "url": url,
       "container": "mp3",
@@ -43,14 +58,14 @@ fun buildStream(formatId: int, url: String) -> Map {
     "type": "lossless",
     "codec": "flac",
     "bitrate": 1411200,
-    "sampleRate": formatId == 27 ? 192000 : (formatId == 7 ? 96000 : 44100),
-    "bitDepth": formatId == 6 ? 16 : 24,
+    "sampleRate": 44100,
+    "bitDepth": 16,
   }.toJson()
 }
 
 class AudioSourceEndpoint {
-  var api: HttpClient        // flacdownloader.com (qobuz search + download queue)
-  var deezerApi: HttpClient  // api.deezer.com (ISRC lookup)
+  var api: HttpClient        // flacdownloader.com (download queue: /prepare, /download, /status, /file)
+  var deezerApi: HttpClient  // api.deezer.com (track search -> Deezer links)
 
   construct (this.api, this.deezerApi)
 
@@ -59,7 +74,7 @@ class AudioSourceEndpoint {
       {
         type: "lossless",
         name: "flac",
-        qualities: [{ bitDepth: 24, sampleRate: 192000 }],
+        qualities: [{ bitDepth: 16, sampleRate: 44100 }],
       }.toJson(),
       {
         type: "lossy",
@@ -70,17 +85,6 @@ class AudioSourceEndpoint {
   }
 
   // ---- search ----
-
-  fun searchQobuz(query: String) -> Future {
-    if (query == null || query.isEmpty) return Future.value(null)
-    return api.get_req(
-      "/api/qobuz/search",
-      queryParameters: { "q": query, "offset": 0, "limit": 100 }.toJson(),
-    ).then((res) {
-      if (res.statusCode != 200 || res.data == null) return null
-      return res.data["tracks"]
-    })
-  }
 
   fun searchDeezer(query: String) -> Future {
     if (query == null || query.isEmpty) return Future.value(null)
@@ -93,11 +97,11 @@ class AudioSourceEndpoint {
     })
   }
 
-  // qobuz text search; when the artist is known, keep only rows whose
+  // Deezer text search; when the artist is known, keep only rows whose
   // title AND artist both match
-  fun qobuzFallback(artist: String, trackName: String) -> Future {
+  fun deezerMatch(artist: String, trackName: String) -> Future {
     var query = artist.isEmpty ? trackName : "${artist} ${trackName}"
-    return searchQobuz(query).then((data) {
+    return searchDeezer(query).then((data) {
       var candidates = toMatchObjects(data)
       if (artist.isEmpty) return candidates
       return candidates.where((c) =>
@@ -113,98 +117,122 @@ class AudioSourceEndpoint {
     }
     var trackName = track["name"]
     var artist = firstArtistName(track["artists"])
-    if (artist.isEmpty) return qobuzFallback("", trackName)
-
-    // Deezer gives us the ISRC — the most precise qobuz lookup key
-    return searchDeezer("${artist} ${trackName}").then((deezerData) {
-      if (deezerData != null) {
-        for (var d in deezerData) {
-          if (!titleMatches(trackName, d["title"] ?? "")) continue
-          var isrc = d["isrc"] ?? ""
-          if (isrc.isNotEmpty) {
-            return searchQobuz(isrc).then((qobuzData) {
-              var found = toMatchObjects(qobuzData)
-              return found.isEmpty ? qobuzFallback(artist, trackName) : found
-            })
-          }
-        }
-      }
-      return qobuzFallback(artist, trackName)
-    })
+    return deezerMatch(artist, trackName)
   }
 
   // ---- download ----
 
+  // /prepare mints a single-use X-DL-Token. Real protocol (from the site's JS):
+  // POST {sp: fd_sp} and the response carries a fresh rolling `sp` to persist.
+  // fd_sp is seeded once from the user's browser localStorage on flacdownloader.com
+  // — the cold-start path needs a Cloudflare Turnstile solve the plugin can't do.
   fun getToken() -> Future {
-    return api.get_req("/prepare").then((res) {
-      if (res.statusCode != 200 || res.data == null) return null
+    return LocalStorage.getString("fd_sp").then((fdSp) {
+      if (fdSp == null || fdSp.isEmpty) {
+        return promptFdSp().then((entered) {
+          if (entered == null || entered.isEmpty) return null
+          return LocalStorage.setString("fd_sp", entered).then((v) => requestToken(entered))
+        })
+      }
+      return requestToken(fdSp)
+    })
+  }
+
+  fun requestToken(fdSp: String) -> Future {
+    return api.post(
+      "/prepare",
+      data: { "sp": fdSp }.toJson(),
+      options: RequestOptions(headers: {
+        "content-type": "application/json",
+        "accept": "application/json, text/plain, */*",
+        "Referer": "https://flacdownloader.com/en/download",
+        "Origin": "https://flacdownloader.com",
+      }.toJson()),
+    ).then((res) {
+      if (res.statusCode != 200 || res.data == null || res.data["t"] == null) {
+        // stale/invalid fd_sp (IP changed or expired) — drop it so we re-prompt next time
+        return LocalStorage.remove("fd_sp").then((v) => null)
+      }
+      var newSp = res.data["sp"]
+      if (newSp != null) {
+        return LocalStorage.setString("fd_sp", newSp).then((v) => res.data["t"])
+      }
       return res.data["t"]
     })
   }
 
-  // walk FORMAT_CHAIN from [index] until one queues successfully
-  fun queueAttempt(url: String, title: String, artist: String, token: String, index: int) -> Future {
-    if (index >= FORMAT_CHAIN.length) return Future.value(null)
-    var formatId = FORMAT_CHAIN[index]
+  // one-field paste dialog: user copies fd_sp from their browser
+  // (DevTools > Application > Local Storage > https://flacdownloader.com > fd_sp)
+  fun promptFdSp() -> Future {
+    return SpotubeForm.show(
+      "Connect flacdownloader",
+      [
+        { "objectType": "text", "text": "Open flacdownloader.com in your browser, download any track once, then paste its 'fd_sp' value here (DevTools > Application > Local Storage)." }.toJson(),
+        { "objectType": "input", "id": "fd_sp", "variant": "text", "placeholder": "fd_sp", "required": true }.toJson(),
+      ]
+    ).then((result) => formValue(result, "fd_sp"))
+  }
+
+  // POST /download queues a Deezer link for conversion; response carries a job_id
+  fun downloadAttempt(link: String, title: String, artist: String, format: String, token: String) -> Future {
     return api.post(
-      "/api/qobuz/queue",
+      "/download",
       data: {
-        "url": url,
+        "url": link,
         "title": title,
         "artist": artist,
-        "formatId": formatId,
+        "format": format,
       }.toJson(),
       options: RequestOptions(headers: {
         "content-type": "application/json",
         "accept": "application/json, text/plain, */*",
-        "Referer": "https://flacdownloader.com/",
+        "Referer": "https://flacdownloader.com/en/download",
         "Origin": "https://flacdownloader.com",
         "X-DL-Token": token,
       }.toJson()),
     ).then((res) {
-      if (res.statusCode != 200 || res.data == null || res.data["id"] == null) {
-        return queueAttempt(url, title, artist, token, index + 1)
-      }
-      return pollJob(res.data["id"], 120, formatId)
+      if (res.statusCode != 200 || res.data == null || res.data["job_id"] == null) return null
+      return pollJob(res.data["job_id"], 120, format)
     })
   }
 
   // ponytail: tight poll loop (120 iterations, no delay) — add a Timer backoff if the API starts rate-limiting
-  fun pollJob(jobId: String, retries: int, formatId: int) -> Future {
+  fun pollJob(jobId: String, retries: int, format: String) -> Future {
     if (retries <= 0) return Future.value(null)
-    return api.get_req("/api/qobuz/jobs/${jobId}").then((res) {
+    return api.get_req("/status/${jobId}").then((res) {
       if (res.statusCode != 200 || res.data == null || res.data["status"] == "error") return null
-      if (res.data["status"] == "done" && res.data["file"] != null) {
-        var name = res.data["pretty_name"] ?? res.data["file"]
-        return buildStream(formatId, "https://flacdownloader.com/qobuz/files/${res.data["file"]}?name=${name}")
+      if (res.data["status"] == "done" && res.data["filename"] != null) {
+        var name = res.data["pretty_name"] ?? res.data["filename"]
+        // ponytail: filename passed raw as the browser does; add Uri encoding if names with spaces break the stream proxy
+        return buildStream(format, "https://flacdownloader.com/file/${res.data["filename"]}?name=${name}")
       }
-      return Future(() => pollJob(jobId, retries - 1, formatId))
+      return Future(() => pollJob(jobId, retries - 1, format))
     })
   }
 
   fun streams(match: Map) -> Future {
     if (match == null) return Future.value([])
-    var url = match["externalUri"] ?? ""
+    var link = match["externalUri"] ?? ""
     var title = match["title"] ?? ""
     var artist = firstArtistName(match["artists"])
 
-    // matches() output always carries externalUri; a bare track needs a search first
-    if (url.isEmpty) {
+    // matches() output always carries the Deezer link; a bare track needs a search first
+    if (link.isEmpty) {
       var trackName = match["name"] ?? title
       if (trackName.isEmpty) return Future.value([])
-      return qobuzFallback(artist, trackName).then((results) {
+      return deezerMatch(artist, trackName).then((results) {
         if (results.isEmpty) return [null]
         return streams(results[0])
       })
     }
 
-    // best FLAC the chain yields, plus MP3 320 — fresh token each, tokens are single-use
+    // FLAC (lossless) plus MP3 320 — fresh token each, tokens are single-use
     return getToken().then((token) {
       if (token == null) return [null]
-      return queueAttempt(url, title, artist, token, 0).then((flac) {
+      return downloadAttempt(link, title, artist, "flac", token).then((flac) {
         return getToken().then((mp3Token) {
           if (mp3Token == null) return flac == null ? [null] : [flac]
-          return queueAttempt(url, title, artist, mp3Token, FORMAT_CHAIN.length - 1).then((mp3) {
+          return downloadAttempt(link, title, artist, "mp3", mp3Token).then((mp3) {
             var result = []
             if (flac != null) result.add(flac)
             if (mp3 != null) result.add(mp3)
