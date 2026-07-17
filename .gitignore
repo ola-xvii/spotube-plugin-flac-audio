@@ -5,3 +5,4 @@ example/.packages
 example/pubspec.lock
 example/build/
 *.out
+logs
