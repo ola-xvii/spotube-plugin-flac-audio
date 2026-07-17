@@ -22,7 +22,7 @@ An audio source plugin for [Spotube](https://spotube.cc) that downloads and stre
 - [Dart SDK](https://dart.dev/get-dart)
 - Hetu Script (`dart pub global activate hetu`)
 
-```bash
+```dart
 git clone https://github.com/aztecempire/spotube-plugin-flac-audio.git
 cd spotube-plugin-flac-audio
 make compile
